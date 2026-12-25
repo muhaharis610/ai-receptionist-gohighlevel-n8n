@@ -1,0 +1,1028 @@
+{
+  "name": "BrightSmile Maya Tools",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 3. CALL OUTCOME TAGS\nAfter the call, Retell sends call_analyzed. This branch reads lead quality and adds maya-ai-call plus hot-lead, warm-lead or enquiry-only. No phone number means no contact is touched.",
+        "height": 300,
+        "width": 1500,
+        "color": 5
+      },
+      "id": "sticky-outcome",
+      "name": "Sticky Outcome",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        620
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2. APPOINTMENT BOOKING\nMaya calls book_appointment. This branch validates details, re-checks the slot, creates/updates the contact, books in GoHighLevel, then adds booking tags only after success.",
+        "height": 300,
+        "width": 1500,
+        "color": 4
+      },
+      "id": "sticky-booking",
+      "name": "Sticky Booking",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 1. AVAILABILITY CHECK\nMaya calls check_availability. This branch reads GoHighLevel calendar free slots and returns spoken times. It does not book.",
+        "height": 300,
+        "width": 1500,
+        "color": 1
+      },
+      "id": "sticky-availability",
+      "name": "Sticky Availability",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -260
+      ]
+    },
+    {
+      "id": "a1111111-1111-4111-8111-111111111111",
+      "name": "Maya Webhook",
+      "parameters": {
+        "httpMethod": "POST",
+        "options": {},
+        "path": "maya-availability",
+        "responseMode": "responseNode"
+      },
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "maya-availability-brightsmile"
+    },
+    {
+      "id": "a2222222-2222-4222-8222-222222222222",
+      "name": "Parse Request",
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\nconst args = body.args || body;\nconst date = String(args.date || '').trim();\nif (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) {\n  return [{ json: { ok: false, result: 'I need the appointment date in year month day format before I can check availability.' } }];\n}\nconst start = Date.parse(date + 'T00:00:00.000Z');\nreturn [{ json: { ok: true, date, startDate: start, endDate: start + 86400000 } }];"
+      },
+      "position": [
+        220,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "a3333333-3333-4333-8333-333333333333",
+      "name": "Date Valid?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "ok-check",
+              "leftValue": "={{ $json.ok }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": true
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        },
+        "options": {}
+      },
+      "position": [
+        440,
+        0
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2
+    },
+    {
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "YOUR_GHL_HEADER_AUTH_CREDENTIAL"
+        }
+      },
+      "id": "a4444444-4444-4444-8444-444444444444",
+      "name": "Check Availability",
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "method": "GET",
+        "options": {},
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "startDate",
+              "value": "={{ $json.startDate }}"
+            },
+            {
+              "name": "endDate",
+              "value": "={{ $json.endDate }}"
+            },
+            {
+              "name": "timezone",
+              "value": "Europe/London"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "sendQuery": true,
+        "url": "https://services.leadconnectorhq.com/calendars/YOUR_CALENDAR_ID/free-slots"
+      },
+      "position": [
+        660,
+        -80
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2
+    },
+    {
+      "id": "a5555555-5555-4555-8555-555555555555",
+      "name": "Format Slots",
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\nconst date = $('Parse Request').first().json.date;\nconst slots = (data[date] && data[date].slots) || [];\nif (!slots.length) {\n  return [{ json: { result: 'There are no available appointments on ' + date + '. Please offer the caller another day.' } }];\n}\nconst spoken = slots.slice(0, 6).map(s => {\n  const t = s.slice(11, 16);\n  const h = Number(t.slice(0, 2));\n  const m = t.slice(3, 5);\n  const suffix = h >= 12 ? 'PM' : 'AM';\n  const hour = h % 12 === 0 ? 12 : h % 12;\n  return hour + (m === '00' ? '' : ':' + m) + ' ' + suffix;\n});\nreturn [{ json: { result: 'Available times on ' + date + ' are: ' + spoken.join(', ') + '. Offer these times to the caller and ask which one they prefer.', available_slots: slots } }];"
+      },
+      "position": [
+        880,
+        -80
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "a6666666-6666-4666-8666-666666666666",
+      "name": "Respond to Maya",
+      "parameters": {
+        "options": {
+          "responseCode": 200
+        },
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ result: $json.result }) }}"
+      },
+      "position": [
+        1100,
+        0
+      ],
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "maya-booking",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "6c2202ea-10a6-5f35-9527-4cefcf9dfb11",
+      "name": "Booking Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        340
+      ],
+      "webhookId": "maya-booking-brightsmile"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Validate Details node for Maya booking branch\n// Input: Retell custom function payload, either { name, args } or flat args.\n// Output: ok true with cleaned booking fields, or ok false with a spoken result.\n\nconst body = $json.body || $json;\nconst args = body.args || body;\n\nconst services = {\n  'general dental checkup': { label: 'General dental checkup', minutes: 30, tag: 'service-checkup' },\n  'checkup': { label: 'General dental checkup', minutes: 30, tag: 'service-checkup' },\n  'dental cleaning': { label: 'Dental cleaning', minutes: 45, tag: 'service-cleaning' },\n  'cleaning': { label: 'Dental cleaning', minutes: 45, tag: 'service-cleaning' },\n  'teeth whitening consultation': { label: 'Teeth whitening consultation', minutes: 15, tag: 'service-whitening' },\n  'whitening consultation': { label: 'Teeth whitening consultation', minutes: 15, tag: 'service-whitening' },\n  'emergency dental assessment': { label: 'Emergency dental assessment', minutes: 30, tag: 'service-emergency' },\n  'emergency assessment': { label: 'Emergency dental assessment', minutes: 30, tag: 'service-emergency' },\n};\n\nfunction clean(value) {\n  return typeof value === 'string' ? value.trim() : value;\n}\n\nfunction fail(message) {\n  return [{ json: { ok: false, result: message } }];\n}\n\nconst fullName = clean(args.full_name || args.fullName || args.name || '');\nconst phoneRaw = clean(args.phone_number || args.phoneNumber || args.phone || '');\nconst serviceRaw = String(clean(args.service || '')).toLowerCase();\nconst date = clean(args.date || '');\nconst time = clean(args.time || '');\nconst consentRaw = args.reminder_consent ?? args.reminderConsent ?? false;\nconst reminderConsent = consentRaw === true || String(consentRaw).toLowerCase() === 'true' || String(consentRaw).toLowerCase() === 'yes';\n\nif (!fullName || fullName.split(/\\s+/).length < 2) {\n  return fail('I still need the caller full name before booking. Ask for the full name and try again.');\n}\n\nconst phone = String(phoneRaw).replace(/[\\s()-]/g, '');\nif (!/^\\+[1-9]\\d{10,14}$/.test(phone)) {\n  return fail('I still need a valid mobile number with country code before booking. Ask for the number again and try again.');\n}\n\nconst service = services[serviceRaw];\nif (!service) {\n  return fail('I could not match that service. Ask the caller to choose checkup, cleaning, whitening consultation, or emergency assessment.');\n}\n\nif (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) {\n  return fail('I still need the appointment date in YYYY-MM-DD format before booking.');\n}\n\nif (!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(time)) {\n  return fail('I still need the appointment time in HH:MM 24-hour format before booking.');\n}\n\nconst [year, month, day] = date.split('-').map(Number);\nconst [hour, minute] = time.split(':').map(Number);\n\n// Work out the Europe/London offset for this date, so summer and winter both work.\nfunction londonOffsetMinutes(y, m, d, h, min) {\n  const utcGuess = Date.UTC(y, m - 1, d, h, min);\n  const parts = new Intl.DateTimeFormat('en-GB', {\n    timeZone: 'Europe/London',\n    year: 'numeric', month: '2-digit', day: '2-digit',\n    hour: '2-digit', minute: '2-digit', hour12: false,\n  }).formatToParts(new Date(utcGuess));\n  const p = Object.fromEntries(parts.map(part => [part.type, part.value]));\n  const londonAsUtc = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour) % 24, Number(p.minute));\n  return Math.round((londonAsUtc - utcGuess) / 60000);\n}\n\nconst offsetMinutes = londonOffsetMinutes(year, month, day, hour, minute);\nconst startUtcMs = Date.UTC(year, month - 1, day, hour, minute) - offsetMinutes * 60000;\nconst endUtcMs = startUtcMs + service.minutes * 60000;\n\nfunction isoWithOffset(utcMs) {\n  const local = new Date(utcMs + offsetMinutes * 60000);\n  const pad = n => String(n).padStart(2, '0');\n  const sign = offsetMinutes >= 0 ? '+' : '-';\n  const abs = Math.abs(offsetMinutes);\n  return `${local.getUTCFullYear()}-${pad(local.getUTCMonth() + 1)}-${pad(local.getUTCDate())}T${pad(local.getUTCHours())}:${pad(local.getUTCMinutes())}:00${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;\n}\n\nconst nameParts = fullName.split(/\\s+/);\n\nreturn [{\n  json: {\n    ok: true,\n    full_name: fullName,\n    first_name: nameParts[0],\n    last_name: nameParts.slice(1).join(' '),\n    phone_number: phone,\n    service: service.label,\n    service_minutes: service.minutes,\n    service_tag: service.tag,\n    date,\n    time,\n    reminder_consent: reminderConsent,\n    start_time_iso: isoWithOffset(startUtcMs),\n    end_time_iso: isoWithOffset(endUtcMs),\n    // GoHighLevel calendar only accepts its 30-minute slot duration.\n    appointment_end_time_iso: isoWithOffset(startUtcMs + 30 * 60000),\n    start_utc_ms: startUtcMs,\n    end_utc_ms: endUtcMs,\n    day_start_ms: Date.UTC(year, month - 1, day),\n    day_end_ms: Date.UTC(year, month - 1, day) + 86400000,\n  },\n}];\n"
+      },
+      "id": "056c2f1c-e5cf-5226-b992-63984d69c549",
+      "name": "Validate Details",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "ok-check",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d1531d13-5d7b-5796-89e6-97eefadec05d",
+      "name": "Details Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/calendars/YOUR_CALENDAR_ID/free-slots",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {},
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "startDate",
+              "value": "={{ $json.day_start_ms }}"
+            },
+            {
+              "name": "endDate",
+              "value": "={{ $json.day_end_ms }}"
+            },
+            {
+              "name": "timezone",
+              "value": "Europe/London"
+            }
+          ]
+        }
+      },
+      "id": "6d6ad947-c64a-5e6a-a964-569c03db30d6",
+      "name": "Re-check Slot",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        260
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "YOUR_GHL_HEADER_AUTH_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Slot Still Available node for Maya booking branch\n// Input: GoHighLevel free-slots response for the requested date.\n// Booking fields are read back from Validate Details.\n\nconst booking = $('Validate Details').first().json;\nconst slotsForDay = ($json[booking.date] && $json[booking.date].slots) || [];\nconst slotStarts = new Set(slotsForDay.map(slot => Date.parse(slot)));\n\n// The chosen start must be free. For services longer than 30 minutes,\n// the following 30-minute slot starts must also be free.\nconst neededStarts = [];\nfor (let t = booking.start_utc_ms; t < booking.end_utc_ms; t += 30 * 60000) {\n  neededStarts.push(t);\n}\n\nconst available = neededStarts.every(t => slotStarts.has(t));\n\nif (!available) {\n  return [{\n    json: {\n      ...booking,\n      ok: false,\n      result: 'That time is no longer available. Apologise to the caller, call check_availability again for the same date, and offer the new available times.',\n    },\n  }];\n}\n\nreturn [{ json: { ...booking, ok: true } }];\n"
+      },
+      "id": "85589eab-3307-59e6-807b-61d5b80654a7",
+      "name": "Slot Still Available",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "ok-check",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "64d81ac7-cecf-510d-aaa2-36d904afa998",
+      "name": "Slot Available?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/upsert",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {},
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ locationId: 'YOUR_LOCATION_ID', name: $json.full_name, firstName: $json.first_name, lastName: $json.last_name, phone: $json.phone_number, timezone: 'Europe/London', country: 'GB', source: 'BrightSmile Maya AI Receptionist' }) }}"
+      },
+      "id": "f90b16dd-2ac0-5338-924b-b77b63aa5aef",
+      "name": "Upsert Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        260
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "YOUR_GHL_HEADER_AUTH_CREDENTIAL"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/calendars/events/appointments",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "v4"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {},
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ calendarId: 'YOUR_CALENDAR_ID', locationId: 'YOUR_LOCATION_ID', contactId: $json.contact?.id, startTime: $('Slot Still Available').first().json.start_time_iso, endTime: $('Slot Still Available').first().json.appointment_end_time_iso, title: $('Slot Still Available').first().json.service + ' - ' + $('Slot Still Available').first().json.full_name, appointmentStatus: 'confirmed', description: 'Booked by Maya AI receptionist. Service duration: ' + $('Slot Still Available').first().json.service_minutes + ' minutes. Reminder consent: ' + $('Slot Still Available').first().json.reminder_consent, toNotify: false }) }}"
+      },
+      "id": "bafaba23-7ff1-5a7e-a692-b8ade694c410",
+      "name": "Create Appointment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        260
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "YOUR_GHL_HEADER_AUTH_CREDENTIAL"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Format Booking Result node for Maya booking branch\n// Input: GoHighLevel create appointment response, or an error item if the call failed.\n// Success is claimed only when GoHighLevel returns an appointment id.\n\nconst booking = $('Slot Still Available').first().json;\nconst response = $json || {};\nconst appointmentId = response.id || (response.appointment && response.appointment.id) || null;\n\nif (!appointmentId || response.error) {\n  return [{\n    json: {\n      ok: false,\n      result: 'The appointment could not be booked because the calendar system did not confirm it. Apologise to the caller, do not say it is confirmed, and offer to take their details for the team to call back.',\n    },\n  }];\n}\n\nreturn [{\n  json: {\n    ok: true,\n    appointment_id: appointmentId,\n    result: `Appointment booked successfully for ${booking.full_name}: ${booking.service} on ${booking.date} at ${booking.time} Europe/London time. Confirm this to the caller now.`,\n  },\n}];\n"
+      },
+      "id": "d7c0b096-7e2e-52ea-95b5-f1c6c3ba9fbc",
+      "name": "Format Booking Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "ok-check",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "35cc7e15-17d3-5d81-b2be-92919b3f23d2",
+      "name": "Booking Success?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://services.leadconnectorhq.com/contacts/' + $('Upsert Contact').first().json.contact.id + '/tags' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "v4"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {},
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ tags: ['maya-ai-call', 'appointment-booked', $('Slot Still Available').first().json.service_tag, $('Slot Still Available').first().json.reminder_consent ? 'reminder-consent-yes' : 'reminder-consent-no'] }) }}"
+      },
+      "id": "0f12336a-52ba-5a0f-af4b-38ad6cef2eb5",
+      "name": "Add Tags",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        260
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "YOUR_GHL_HEADER_AUTH_CREDENTIAL"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "return [$('Format Booking Result').first()];"
+      },
+      "id": "43a15219-79b9-5d31-bc01-46e98a273b0f",
+      "name": "Restore Booking Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ result: $json.result }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "8b36ecb6-9a2f-5f22-b4aa-976f4ac9d0e4",
+      "name": "Respond Booking",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2640,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "maya-call-outcome",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "93ad2941-8a92-5a7b-9c50-ae6632401178",
+      "name": "Call Outcome Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        680
+      ],
+      "webhookId": "maya-call-outcome-brightsmile"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\nconst call = body.call || {};\nconst analysis = call.call_analysis || {};\nconst data = analysis.custom_analysis_data || {};\nconst event = body.event || '';\n\nconst tagMap = {\n  hot: 'hot-lead',\n  warm: 'warm-lead',\n  enquiry_only: 'enquiry-only'\n};\n\nlet phone = String(data.callback_number || call.from_number || '').replace(/[\\s()-]/g, '');\nconst name = String(data.caller_name || '').trim();\nconst quality = String(data.lead_quality || '').trim().toLowerCase();\nconst outcomeTag = tagMap[quality] || '';\n\nconst validPhone = /^\\+[1-9]\\d{10,14}$/.test(phone);\nconst ok = event === 'call_analyzed' && validPhone && Boolean(outcomeTag);\n\nreturn [{\n  json: {\n    ok,\n    event,\n    call_id: call.call_id || '',\n    full_name: name || 'Maya Caller',\n    first_name: (name || 'Maya Caller').split(' ')[0],\n    last_name: (name || 'Maya Caller').split(' ').slice(1).join(' ') || 'Caller',\n    phone_number: phone,\n    lead_quality: quality,\n    outcome_tag: outcomeTag,\n    callback_needed: data.callback_needed === true,\n    service_interest: data.service_interest || 'none',\n    appointment_booked: data.appointment_booked === true,\n    call_summary: analysis.call_summary || ''\n  }\n}];\n"
+      },
+      "id": "a06c544b-22c2-57e0-b3d1-3a29323ba625",
+      "name": "Parse Outcome",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        680
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "ok-check",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "45631c79-9a55-508f-bc22-8552ed11079a",
+      "name": "Outcome Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        680
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/upsert",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {},
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ locationId: 'YOUR_LOCATION_ID', name: $json.full_name, firstName: $json.first_name, lastName: $json.last_name, phone: $json.phone_number, timezone: 'Europe/London', country: 'GB', source: 'BrightSmile Maya AI Receptionist' }) }}"
+      },
+      "id": "d8b7aa79-9be7-5510-b11a-648dd8ea12f9",
+      "name": "Upsert Outcome Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        600
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "YOUR_GHL_HEADER_AUTH_CREDENTIAL"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://services.leadconnectorhq.com/contacts/' + $json.contact.id + '/tags' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "v4"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {},
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ tags: ['maya-ai-call', $('Parse Outcome').first().json.outcome_tag] }) }}"
+      },
+      "id": "070de04b-86d2-573d-9956-54e28264b107",
+      "name": "Add Outcome Tags",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        600
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "YOUR_GHL_HEADER_AUTH_CREDENTIAL"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "abcb3a67-aa49-5a05-8597-e1007eb4cb76",
+      "name": "Respond Outcome",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        680
+      ]
+    }
+  ],
+  "connections": {
+    "Check Availability": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Format Slots",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Date Valid?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Check Availability",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Respond to Maya",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Format Slots": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Respond to Maya",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Maya Webhook": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Parse Request",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Parse Request": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Date Valid?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Booking Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Details": {
+      "main": [
+        [
+          {
+            "node": "Details Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Details Valid?": {
+      "main": [
+        [
+          {
+            "node": "Re-check Slot",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Booking",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Re-check Slot": {
+      "main": [
+        [
+          {
+            "node": "Slot Still Available",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slot Still Available": {
+      "main": [
+        [
+          {
+            "node": "Slot Available?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slot Available?": {
+      "main": [
+        [
+          {
+            "node": "Upsert Contact",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Booking",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Contact": {
+      "main": [
+        [
+          {
+            "node": "Create Appointment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Appointment": {
+      "main": [
+        [
+          {
+            "node": "Format Booking Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Booking Result": {
+      "main": [
+        [
+          {
+            "node": "Booking Success?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Booking Success?": {
+      "main": [
+        [
+          {
+            "node": "Add Tags",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Booking",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Tags": {
+      "main": [
+        [
+          {
+            "node": "Restore Booking Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Booking Result": {
+      "main": [
+        [
+          {
+            "node": "Respond Booking",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Outcome Webhook": {
+      "main": [
+        [
+          {
+            "node": "Parse Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Outcome": {
+      "main": [
+        [
+          {
+            "node": "Outcome Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Outcome Valid?": {
+      "main": [
+        [
+          {
+            "node": "Upsert Outcome Contact",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Outcome Contact": {
+      "main": [
+        [
+          {
+            "node": "Add Outcome Tags",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Outcome Tags": {
+      "main": [
+        [
+          {
+            "node": "Respond Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}
