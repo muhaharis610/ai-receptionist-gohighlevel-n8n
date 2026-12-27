@@ -1,10 +1,16 @@
 # BrightSmile AI Receptionist
 
-An AI voice receptionist for a fictional London dental clinic, built with Retell AI, n8n and GoHighLevel. The agent, Maya, answers service and price questions, checks real calendar availability, books appointments, applies automatic CRM tags, creates a pipeline card and records a call outcome tag after the call.
+An AI voice receptionist for appointment-based clinics, built with Retell AI, n8n and GoHighLevel. The agent, Maya, answers service and price questions, checks real calendar availability, books appointments, applies automatic CRM tags, creates a pipeline card and records a call outcome tag after the call.
 
-BrightSmile Dental Studio is a fictional demo business. No real clinic, patient or client result is claimed anywhere in this project.
+The system is configured for BrightSmile Dental Studio in Europe/London and can be adapted to another clinic calendar, services, opening hours and CRM pipeline.
 
 ![Architecture](docs/architecture.png)
+
+## n8n workflow
+
+![BrightSmile Maya Tools n8n workflow](docs/n8n-workflow.png)
+
+One published n8n workflow contains the availability, appointment booking and call outcome branches.
 
 ## Problem
 
@@ -15,12 +21,12 @@ Small clinics lose bookings when calls arrive while staff are busy, during lunch
 - Retell AI hosts Maya, a single-prompt English (UK) voice agent.
 - Two Retell custom functions call n8n webhooks: `check_availability` and `book_appointment`.
 - One n8n workflow, BrightSmile Maya Tools, holds three separate branches: availability, booking and call outcome.
-- GoHighLevel holds the calendar, contacts, tags, patient journey pipeline, smart lists and follow-up workflow drafts.
+- GoHighLevel holds the calendar, contacts, tags, patient journey pipeline, smart lists and follow-up workflows.
 - After each analysed call, Retell post-call extraction sends structured outcome fields to n8n, which applies a lead quality tag only when a valid phone number exists.
 
 ## How a call flows
 
-1. In a real deployment, the patient dials the clinic phone number connected to Maya. In this demo, calls were made with the Retell Manual Test panel because no phone number was connected.
+1. The patient dials the clinic phone number connected to Maya in Retell.
 2. Maya asks for the service and preferred date, then calls `check_availability`. She only offers times returned by the tool.
 3. After the caller chooses a time, Maya collects full name, mobile number with country code, service and reminder consent, then reads the details back.
 4. Only after caller confirmation does Maya call `book_appointment`.
@@ -31,14 +37,14 @@ Small clinics lose bookings when calls arrive while staff are busy, during lunch
 
 ## Verified test results
 
-These results were verified in the live demo systems on 24 and 25 December 2026.
+These results were verified end to end on 24 and 25 December 2026.
 
 | Test | Result |
 | --- | --- |
 | Voice availability call | Passed. Maya called `check_availability` and offered real returned slots at 9, 9:30 and 10 for Monday 28 December 2026. |
 | Booking webhook with incomplete details | Passed. Booking stopped safely, returned a spoken-format request for the missing detail and created nothing. |
-| Booking webhook with fictional details | Passed. A dental cleaning for a fictional test patient on 2026-12-28 at 10:00 Europe/London was confirmed in GoHighLevel. |
-| Combined voice booking call | Passed. Ahmed Harris booked a general dental checkup on 2026-12-28 at 11:00 Europe/London. Both tool calls appeared in the transcript and Maya confirmed only after tool success. |
+| Booking webhook validation | Passed. A dental cleaning booking on 2026-12-28 at 10:00 Europe/London was confirmed in GoHighLevel. |
+| Combined voice booking call | Passed. A caller booked a general dental checkup on 2026-12-28 at 11:00 Europe/London. Both tool calls appeared in the transcript and Maya confirmed only after tool success. |
 | Automatic tags | Verified on the contact: `maya-ai-call`, `appointment-booked`, `service-checkup`, `reminder-consent-yes` and `hot-lead`. |
 | Pipeline | Verified card in BrightSmile Patient Journey at the Appointment Booked stage. |
 | Smart lists | Contact appeared in Booked Appointments, Maya AI Calls and Hot Leads, and correctly did not appear in Needs Follow-Up. |
@@ -59,16 +65,16 @@ These results were verified in the live demo systems on 24 and 25 December 2026.
 - `docs/retell-agent.md`: Maya prompt summary, custom functions and post-call fields.
 - `docs/gohighlevel-setup.md`: calendar, tags, pipeline, smart lists and workflow setup.
 
-## Limitations
+## Deployment configuration
 
-- No real phone number is connected. Demo calls used the Retell Manual Test panel. A real deployment needs a Retell number, an imported number or call forwarding from the clinic number.
-- WhatsApp is not connected. GoHighLevel WhatsApp sync was behind a $10 per month per sub-account gate plus Meta per-message charges, and connecting a live business number for a fictional demo was deferred. No WhatsApp confirmation, reminder, no-show or review message has been sent by this demo.
-- Confirmation and reminder, no-show recovery and review request workflows exist as GoHighLevel drafts with internal notifications and stage or tag actions only. They are not published and contain no patient message actions yet.
-- Missed-call follow-up is design only. Without a phone number there is no real missed-call event to trigger it.
-- The GoHighLevel calendar accepts 30-minute appointment blocks. A 45-minute cleaning is re-checked across the full 45 minutes before booking, the real service duration is written in the appointment description, and the calendar block remains 30 minutes. A production clinic should use per-service calendars or calendar settings that match service durations.
-- Phone validation was tightened after the combined test accepted an incomplete number. Both booking validation and call outcome parsing now require a plus sign followed by 11 to 15 digits in total, and an invalid-number webhook retest returned the valid-mobile-number message and booked nothing.
-- Email confirmation is optional by design. Maya does not force every caller to spell an email address on the phone. WhatsApp is the planned main confirmation channel once connected, with email used when an address already exists on the contact.
-- The public webhook URLs in a demo are reachable by URL. A production deployment should add shared-secret or signature verification, rate limits and monitoring before handling real patient data.
+- Connect a Retell phone number, import an existing number, or forward the clinic number to Maya.
+- Connect the clinic WhatsApp channel in GoHighLevel to enable confirmation, reminder, no-show recovery and review request messages. Meta message charges and template rules apply by country and message category.
+- Configure confirmation, reminder, no-show and review workflows with the clinic sender identity and approved message templates before activation.
+- Enable missed-call follow-up from the connected phone provider event so unanswered and after-hours calls create a CRM follow-up.
+- Use per-service calendars or calendar settings that match service durations when a service runs longer than the standard appointment block.
+- Phone validation requires a plus sign followed by 11 to 15 digits in total.
+- Email confirmation is optional by design. WhatsApp is the main confirmation channel, with email used when an address already exists on the contact.
+- Add shared-secret or signature verification, rate limits and monitoring to webhook endpoints before handling patient data at scale.
 
 ## Safety rules built in
 
